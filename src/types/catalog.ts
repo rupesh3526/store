@@ -1,8 +1,10 @@
 export type Product = {
   id: string;
   name: string;
+  description: string | null;
   price: number;
   image_path: string | null;
+  gallery_paths: string[];
   stock_quantity: number;
   is_active: boolean;
   created_at: string;
@@ -11,8 +13,10 @@ export type Product = {
 
 export type ProductInput = {
   name: string;
+  description?: string | null;
   price: number;
   image_path?: string | null;
+  gallery_paths?: string[];
   stock_quantity?: number;
   is_active?: boolean;
 };

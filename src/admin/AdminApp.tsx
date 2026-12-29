@@ -60,10 +60,10 @@ function Overview({ products, settings }: { products: Product[]; settings: Store
   </>;
 }
 
-type Draft = { id?: string; name: string; price: string; stock_quantity: string; is_active: boolean; image_path: string | null };
-const emptyDraft = (): Draft => ({ name: '', price: '', stock_quantity: '0', is_active: true, image_path: null });
+type Draft = { id?: string; name: string; description: string; price: string; stock_quantity: string; is_active: boolean; image_path: string | null; gallery_paths: string[] };
+const emptyDraft = (): Draft => ({ name: '', description: '', price: '', stock_quantity: '0', is_active: true, image_path: null, gallery_paths: [] });
 function Products({ products, reload }: { products: Product[]; reload: () => Promise<void> }) {
-  const [draft, setDraft] = useState<Draft | null>(null); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [search, setSearch] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState(''); const [galleryFiles, setGalleryFiles] = useState<File[]>([]); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [search, setSearch] = useState('');
   const visibleProducts = products.filter(p => `${p.name} ${p.id}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const imageUrl = (path?: string | null) => path?.startsWith('http') ? path : publicImageUrl(path) || '';
   function chooseFile(e: ChangeEvent<HTMLInputElement>) {
@@ -72,28 +72,52 @@ function Products({ products, reload }: { products: Product[]; reload: () => Pro
     if (next.size > 5 * 1024 * 1024) { setError('Image must be 5 MB or smaller.'); return; }
     setError(''); setFile(next); setPreview(URL.createObjectURL(next));
   }
+  function chooseGalleryFiles(e: ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(e.target.files ?? []);
+    if (!draft) return;
+    if (selected.some(next => !['image/jpeg', 'image/png', 'image/webp'].includes(next.type))) { setError('Choose JPG, PNG, or WebP images.'); e.target.value = ''; return; }
+    if (selected.some(next => next.size > 5 * 1024 * 1024)) { setError('Each image must be 5 MB or smaller.'); e.target.value = ''; return; }
+    if (draft.gallery_paths.length + galleryFiles.length + selected.length > 8) { setError('A product can have up to 8 additional images.'); e.target.value = ''; return; }
+    setError(''); setGalleryFiles(current => [...current, ...selected]); e.target.value = '';
+  }
   async function save(e: FormEvent) {
     e.preventDefault(); if (!draft) return; setBusy(true); setError('');
+    const originalGalleryPaths = draft.id ? products.find(p => p.id === draft.id)?.gallery_paths ?? [] : [];
+    const uploadedPaths: string[] = [];
+    let productSaved = false;
     try {
       const image_path = file ? await uploadProductImage(file) : draft.image_path;
-      const payload = { name: draft.name.trim(), price: Number(draft.price), stock_quantity: Number(draft.stock_quantity), is_active: draft.is_active, image_path };
+      if (file && image_path && image_path !== draft.image_path) uploadedPaths.push(image_path);
+      for (const galleryFile of galleryFiles) uploadedPaths.push(await uploadProductImage(galleryFile));
+      const gallery_paths = [...draft.gallery_paths, ...uploadedPaths.filter(path => path !== image_path || !file)];
+      const payload = { name: draft.name.trim(), description: draft.description.trim() || null, price: Number(draft.price), stock_quantity: Number(draft.stock_quantity), is_active: draft.is_active, image_path, gallery_paths };
       await saveProduct(payload, draft.id);
-      if (file && draft.image_path) await removeProductImage(draft.image_path);
+      productSaved = true;
+      const removedPaths = originalGalleryPaths.filter(path => !gallery_paths.includes(path));
+      if (file && draft.image_path) removedPaths.push(draft.image_path);
+      await Promise.allSettled(removedPaths.map(path => removeProductImage(path)));
       setDraft(null); setFile(null); setPreview(''); await reload();
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not save product.'); }
+      setGalleryFiles([]);
+    } catch (err) {
+      if (!productSaved) await Promise.all(uploadedPaths.map(path => removeProductImage(path).catch(() => undefined)));
+      setError(err instanceof Error ? err.message : 'Could not save product.');
+    }
     finally { setBusy(false); }
   }
-  async function remove(product: Product) { if (!window.confirm(`Delete “${product.name}”?`)) return; try { await deleteProduct(product.id); if (product.image_path) await removeProductImage(product.image_path); await reload(); } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete product.'); } }
-  return <><div className="mb-6 flex items-end justify-between gap-4"><div><p className="text-sm text-slate-500">Catalogue</p><h1 className="mt-1 text-3xl font-bold">Products</h1></div><button onClick={() => { setDraft(emptyDraft()); setFile(null); setPreview(''); setError(''); }} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white">Add product</button></div>
+  async function remove(product: Product) { if (!window.confirm(`Delete “${product.name}”?`)) return; try { await deleteProduct(product.id); await Promise.allSettled([product.image_path, ...(product.gallery_paths ?? [])].filter((path): path is string => Boolean(path)).map(path => removeProductImage(path))); await reload(); } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete product.'); } }
+  return <><div className="mb-6 flex items-end justify-between gap-4"><div><p className="text-sm text-slate-500">Catalogue</p><h1 className="mt-1 text-3xl font-bold">Products</h1></div><button onClick={() => { setDraft(emptyDraft()); setFile(null); setPreview(''); setGalleryFiles([]); setError(''); }} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white">Add product</button></div>
     <label className="mb-4 block text-sm font-medium">Search by product name or ID<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Enter a product name or ID" className="mt-1 w-full max-w-md rounded-lg border bg-white px-3 py-2.5" /></label>
     {error && !draft && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
-    <div className="overflow-hidden rounded-xl border bg-white"><div className="divide-y">{visibleProducts.map(p => <div key={p.id} className="flex flex-wrap items-center gap-4 p-4"><div className="h-14 w-14 overflow-hidden rounded-lg bg-slate-100">{p.image_path && <img src={imageUrl(p.image_path)} alt="" className="h-full w-full object-cover" />}</div><div className="min-w-32 flex-1"><p className="font-semibold">{p.name}</p><p className="break-all text-xs text-slate-400">ID: {p.id}</p><p className="text-sm text-slate-500">{p.stock_quantity > 0 ? `${p.stock_quantity} in stock` : 'Out of stock'} · {p.is_active ? 'Listed' : 'Hidden'}</p></div><p className="font-medium">{p.price}</p><button onClick={() => { setDraft({ id: p.id, name: p.name, price: String(p.price), stock_quantity: String(p.stock_quantity), is_active: p.is_active, image_path: p.image_path }); setFile(null); setPreview(''); setError(''); }} className="rounded-lg border px-3 py-2 text-sm">Edit</button><button onClick={() => void remove(p)} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700">Delete</button></div>)}{products.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No products yet. Add your first item.</p> : visibleProducts.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No products match that name or ID.</p> : null}</div></div>
+    <div className="overflow-hidden rounded-xl border bg-white"><div className="divide-y">{visibleProducts.map(p => <div key={p.id} className="flex flex-wrap items-center gap-4 p-4"><div className="h-14 w-14 overflow-hidden rounded-lg bg-slate-100">{p.image_path && <img src={imageUrl(p.image_path)} alt="" className="h-full w-full object-cover" />}</div><div className="min-w-32 flex-1"><p className="font-semibold">{p.name}</p><p className="break-all text-xs text-slate-400">ID: {p.id}</p><p className="text-sm text-slate-500">{p.stock_quantity > 0 ? `${p.stock_quantity} in stock` : 'Out of stock'} · {p.is_active ? 'Listed' : 'Hidden'}</p></div><p className="font-medium">{p.price}</p><button onClick={() => { setDraft({ id: p.id, name: p.name, description: p.description ?? '', price: String(p.price), stock_quantity: String(p.stock_quantity), is_active: p.is_active, image_path: p.image_path, gallery_paths: p.gallery_paths ?? [] }); setFile(null); setPreview(''); setGalleryFiles([]); setError(''); }} className="rounded-lg border px-3 py-2 text-sm">Edit</button><button onClick={() => void remove(p)} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700">Delete</button></div>)}{products.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No products yet. Add your first item.</p> : visibleProducts.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No products match that name or ID.</p> : null}</div></div>
     {draft && <div className="fixed inset-0 z-20 flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4"><form onSubmit={save} className="my-6 w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"><div className="flex justify-between"><h2 className="text-xl font-bold">{draft.id ? 'Edit product' : 'Add product'}</h2><button type="button" onClick={() => setDraft(null)} aria-label="Close">✕</button></div>
       <label className="mt-5 block text-sm font-medium">Product name<input required maxLength={180} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+      <label className="mt-4 block text-sm font-medium">Description<textarea rows={4} maxLength={4000} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} placeholder="Describe this product" className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <div className="mt-4 grid grid-cols-2 gap-3"><label className="text-sm font-medium">Price<input required min="0" step="0.01" type="number" value={draft.price} onChange={e => setDraft({ ...draft, price: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" /></label><label className="text-sm font-medium">Stock quantity<input required min="0" step="1" type="number" value={draft.stock_quantity} onChange={e => setDraft({ ...draft, stock_quantity: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" /></label></div>
       <label className="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.is_active} onChange={e => setDraft({ ...draft, is_active: e.target.checked })} /> Show this product in the catalogue</label>
       <label className="mt-4 block text-sm font-medium">Product image (JPG, PNG, WebP; max 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} className="mt-1 block w-full text-sm" /></label>
       {(preview || draft.image_path) && <img src={preview || imageUrl(draft.image_path)} alt="Image preview" className="mt-3 h-28 w-28 rounded-lg object-cover" />}
+      <label className="mt-4 block text-sm font-medium">Additional images (up to 8; JPG, PNG, WebP; max 5 MB each)<input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={chooseGalleryFiles} className="mt-1 block w-full text-sm" /></label>
+      {(draft.gallery_paths.length > 0 || galleryFiles.length > 0) && <div className="mt-3 grid grid-cols-4 gap-2">{draft.gallery_paths.map((path, index) => <div key={path} className="relative"><img src={imageUrl(path)} alt={`Additional image ${index + 1}`} className="h-20 w-full rounded-lg object-cover" /><button type="button" aria-label={`Remove additional image ${index + 1}`} onClick={() => setDraft({ ...draft, gallery_paths: draft.gallery_paths.filter((_, itemIndex) => itemIndex !== index) })} className="absolute right-1 top-1 rounded-full bg-white px-2 text-red-700 shadow">×</button></div>)}{galleryFiles.map((galleryFile, index) => <div key={`${galleryFile.name}-${index}`} className="relative"><img src={URL.createObjectURL(galleryFile)} alt={`New additional image ${index + 1}`} className="h-20 w-full rounded-lg object-cover" /><button type="button" aria-label={`Remove new additional image ${index + 1}`} onClick={() => setGalleryFiles(current => current.filter((_, itemIndex) => itemIndex !== index))} className="absolute right-1 top-1 rounded-full bg-white px-2 text-red-700 shadow">×</button></div>)}</div>}
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}<div className="mt-6 flex justify-end gap-2"><button type="button" onClick={() => setDraft(null)} className="rounded-lg border px-4 py-2">Cancel</button><button disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-white disabled:opacity-60">{busy ? 'Saving…' : 'Save product'}</button></div>
     </form></div>}
   </>;

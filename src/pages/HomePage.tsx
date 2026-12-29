@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getStoreSettings, listActiveProducts } from '../services/catalog';
 import { PRODUCT_IMAGE_BUCKET, STORE_ASSET_BUCKET, publicImageUrl } from '../lib/supabase';
 import type { Product, StoreSettings } from '../types/catalog';
@@ -18,7 +19,9 @@ function ProductCard({ product, settings }: { product: Product; settings: StoreS
     <article className="catalog-card">
       <div className="catalog-card-image">
         {product.image_path ? (
-          <img src={publicImageUrl(product.image_path, PRODUCT_IMAGE_BUCKET) || ''} alt={product.name} loading="lazy" />
+          <Link to={`/product/${encodeURIComponent(product.id)}`} aria-label={`View ${product.name} details`}>
+            <img src={product.image_path.startsWith('http') ? product.image_path : publicImageUrl(product.image_path, PRODUCT_IMAGE_BUCKET) || ''} alt={product.name} loading="lazy" />
+          </Link>
         ) : (
           <div className="catalog-image-placeholder" aria-label="No product image">
             <span>Product image</span>
@@ -29,10 +32,10 @@ function ProductCard({ product, settings }: { product: Product; settings: StoreS
         </span>
       </div>
       <div className="catalog-card-body">
-        <h2>{product.name}</h2>
-        <p className="catalog-product-id">Product ID: {product.id}</p>
+        <Link className="catalog-card-title" to={`/product/${encodeURIComponent(product.id)}`}>{product.name}</Link>
         <p className="catalog-price">{currency(Number(product.price), settings)}</p>
         <div className="catalog-card-actions">
+          <Link className="contact-button details-button" to={`/product/${encodeURIComponent(product.id)}`}>View details</Link>
           {settings?.phone_number ? (
             <a className="contact-button call-button" href={`tel:${settings.phone_number}`}>Call</a>
           ) : null}
@@ -67,7 +70,7 @@ export default function HomePage() {
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return query ? products.filter((product) => product.name.toLocaleLowerCase().includes(query) || product.id.toLocaleLowerCase().includes(query)) : products;
+    return query ? products.filter((product) => product.name.toLocaleLowerCase().includes(query)) : products;
   }, [products, search]);
 
   return (
